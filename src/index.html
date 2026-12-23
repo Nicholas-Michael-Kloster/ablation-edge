@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#03060c" />
+  <meta name="description" content="Zero-server, 100% offline mobile and browser binary, APK, IPA, ELF, Mach-O, and firmware triage PWA." />
+  <title>ABL∀TION Edge - Offline Binary / APK / IPA / ELF Triage</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">∀</div>
+        <div>
+          <h1>ABL∀TION Edge</h1>
+          <p>Zero-Server Offline Binary, APK, IPA &amp; ELF Triage</p>
+        </div>
+      </div>
+      <div class="privacy-pill" role="status" aria-label="100 percent offline local analysis">
+        <span class="dot" aria-hidden="true"></span>
+        <span>100% OFFLINE · 0 BYTES UPLOADED</span>
+      </div>
+    </header>
+
+    <section
+      id="dropzone"
+      class="dropzone"
+      role="button"
+      tabindex="0"
+      aria-label="Drop a binary, APK, IPA, ELF, Mach-O, PE, DEX, or firmware file here or press Enter to pick a file"
+    >
+      <h2>Drop a binary here or tap to inspect locally</h2>
+      <p>Static header ID, ELF 16 KiB &amp; PIE check, 48-block Shannon entropy, ZIP/APK/IPA tree, security strings &amp; SHA-256.</p>
+      <div class="format-tags" aria-label="Supported binary formats">
+        <span class="tag">.apk</span>
+        <span class="tag">.ipa</span>
+        <span class="tag">.elf / .so</span>
+        <span class="tag">.macho</span>
+        <span class="tag">.pe / .exe</span>
+        <span class="tag">.dex</span>
+        <span class="tag">.zip</span>
+        <span class="tag">.xar</span>
+        <span class="tag">.wasm</span>
+        <span class="tag">.fw</span>
+      </div>
+      <div class="actions-row">
+        <button id="pickBtn" type="button" class="btn btn-primary" aria-label="Choose local file to inspect">Choose File</button>
+        <button id="demoElfBtn" type="button" class="btn" aria-label="Run built-in demo ARM64 ELF triage">Try Demo ARM64 ELF</button>
+        <button id="demoApkBtn" type="button" class="btn" aria-label="Run built-in demo APK triage">Try Demo APK</button>
+      </div>
+      <input id="fileInput" type="file" class="hidden" aria-label="Binary file input" />
+    </section>
+
+    <div id="statusBar" class="status-bar" role="status" aria-live="polite">
+      Ready. No network connections are made by this tool.
+    </div>
+
+    <section id="results" class="hidden" aria-label="Binary triage report">
+      <div class="toolbar">
+        <button id="dlJsonBtn" type="button" class="btn btn-primary" aria-label="Download JSON triage report">Download JSON</button>
+        <button id="dlMdBtn" type="button" class="btn" aria-label="Download Markdown triage report">Download Markdown</button>
+        <button id="copySummaryBtn" type="button" class="btn" aria-label="Copy text summary to clipboard">Copy Summary</button>
+        <button id="clearBtn" type="button" class="btn" aria-label="Clear current report">Clear</button>
+      </div>
+
+      <article class="card">
+        <h3>Overview</h3>
+        <div id="overviewGrid" class="kv-grid"></div>
+        <div class="sha-box">
+          <span><strong>SHA-256:</strong> <code id="sha256Val">--</code></span>
+          <button id="copyShaBtn" type="button" class="btn" aria-label="Copy SHA-256 hash">Copy SHA-256</button>
+        </div>
+      </article>
+
+      <article id="elfCard" class="card hidden">
+        <h3>ELF Hardening &amp; Android 16 (16 KiB PT_LOAD)</h3>
+        <div id="elfBadges" class="badge-row"></div>
+        <div id="elfTableWrap" class="table-scroll" style="margin-top: 12px;"></div>
+      </article>
+
+      <article class="card">
+        <h3>48-Block Shannon Entropy Map</h3>
+        <div id="entropyWrap" class="entropy-wrap"></div>
+      </article>
+
+      <article class="card">
+        <h3>Findings &amp; Advisories</h3>
+        <ul id="findingsList" class="finding-list"></ul>
+      </article>
+
+      <article id="zipCard" class="card hidden">
+        <h3 id="zipHeading">Archive Entries</h3>
+        <div id="zipBadges" class="badge-row" style="margin-bottom: 12px;"></div>
+        <div id="zipTableWrap" class="table-scroll"></div>
+      </article>
+
+      <article class="card">
+        <h3 id="stringsHeading">Security Indicator Strings</h3>
+        <div id="stringChips" class="chip-bar" role="tablist" aria-label="Filter indicator strings by category"></div>
+        <div id="indicatorList" class="indicator-list"></div>
+      </article>
+    </section>
+
+    <footer>
+      ABL∀TION Edge · Pure Vanilla JS · Zero External CDNs · Advisory Static Triage Only
+    </footer>
+  </main>
+
+  <script src="./ablation_edge.js"></script>
+  <script>
+    (() => {
+      "use strict";
+
+      const dropzone = document.getElementById("dropzone");
+      const fileInput = document.getElementById("fileInput");
+      const pickBtn = document.getElementById("pickBtn");
+      const demoElfBtn = document.getElementById("demoElfBtn");
+      const demoApkBtn = document.getElementById("demoApkBtn");
+      const statusBar = document.getElementById("statusBar");
+      const resultsEl = document.getElementById("results");
+      const overviewGrid = document.getElementById("overviewGrid");
+      const sha256Val = document.getElementById("sha256Val");
+      const elfCard = document.getElementById("elfCard");
+      const elfBadges = document.getElementById("elfBadges");
+      const elfTableWrap = document.getElementById("elfTableWrap");
+      const entropyWrap = document.getElementById("entropyWrap");
+      const findingsList = document.getElementById("findingsList");
+      const zipCard = document.getElementById("zipCard");
+      const zipHeading = document.getElementById("zipHeading");
+      const zipBadges = document.getElementById("zipBadges");
+      const zipTableWrap = document.getElementById("zipTableWrap");
+      const stringsHeading = document.getElementById("stringsHeading");
+      const stringChips = document.getElementById("stringChips");
+      const indicatorList = document.getElementById("indicatorList");
+
+      let currentReport = null;
+      let activeCategory = "all";
+
+      function setStatus(msg) {
+        statusBar.textContent = msg;
+      }
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+
+      function addKv(container, label, value) {
+        const box = el("div", "kv");
+        box.appendChild(el("div", "kv-label", label));
+        box.appendChild(el("div", "kv-val", String(value)));
+        container.appendChild(box);
+      }
+
+      function downloadText(filename, content, mime) {
+        const blob = new Blob([content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function renderIndicators() {
+        indicatorList.textContent = "";
+        const inds = currentReport?.strings?.indicators || [];
+        const filtered = activeCategory === "all"
+          ? inds
+          : inds.filter((x) => Array.isArray(x.categories) && x.categories.includes(activeCategory));
+
+        if (filtered.length === 0) {
+          indicatorList.appendChild(el("div", "indicator-row", "No matching security indicator strings in this category."));
+          return;
+        }
+        for (const item of filtered) {
+          const row = el("div", "indicator-row");
+          const tag = el("span", "finding-tag badge-info", item.category.toUpperCase());
+          const val = el("span", "", item.value);
+          row.appendChild(tag);
+          row.appendChild(val);
+          indicatorList.appendChild(row);
+        }
+      }
+
+      function renderReport(report) {
+        currentReport = report;
+        activeCategory = "all";
+        resultsEl.classList.remove("hidden");
+
+        overviewGrid.textContent = "";
+        addKv(overviewGrid, "Filename", report.filename);
+        addKv(overviewGrid, "Format", report.format);
+        addKv(overviewGrid, "Architecture", report.details?.arch || "unknown");
+        addKv(overviewGrid, "Size", window.AblationEdge.formatBytes(report.sizeBytes));
+        addKv(overviewGrid, "Endian / Magic", `${report.details?.endian || "?"} · ${report.details?.magicHex || ""}`);
+        addKv(overviewGrid, "Triage Time", `${report.elapsedMs} ms`);
+        sha256Val.textContent = report.sha256;
+
+        // ELF Card
+        if (report.elf && report.elf.isElf) {
+          elfCard.classList.remove("hidden");
+          elfBadges.textContent = "";
+          const addBadge = (text, cls) => elfBadges.appendChild(el("span", `badge ${cls}`, text));
+          addBadge(`${report.elf.elfClass} · ${report.elf.arch}`, "badge-info");
+          addBadge(report.elf.pie ? "PIE: YES (ET_DYN)" : "PIE: NO (ET_EXEC)", report.elf.pie ? "badge-ok" : "badge-bad");
+          addBadge(report.elf.relroSegment ? "PT_GNU_RELRO: YES" : "PT_GNU_RELRO: NO", report.elf.relroSegment ? "badge-ok" : "badge-warn");
+          addBadge(report.elf.nx ? "NX Stack: YES" : "NX Stack: NO", report.elf.nx ? "badge-ok" : "badge-bad");
+          addBadge(
+            report.elf.page16kReady
+              ? `16 KiB Ready (${report.elf.minLoadAlignHex})`
+              : `16 KiB FAIL (${report.elf.minLoadAlignHex})`,
+            report.elf.page16kReady ? "badge-ok" : "badge-bad"
+          );
+
+          elfTableWrap.textContent = "";
+          if (report.elf.loadSegments.length > 0) {
+            const tbl = document.createElement("table");
+            const thead = document.createElement("thead");
+            const htr = document.createElement("tr");
+            for (const col of ["PT_LOAD #", "Flags", "Offset", "VirtAddr", "p_align", "16 KiB"]) {
+              htr.appendChild(el("th", "", col));
+            }
+            thead.appendChild(htr);
+            tbl.appendChild(thead);
+            const tbody = document.createElement("tbody");
+            for (const seg of report.elf.loadSegments) {
+              const tr = document.createElement("tr");
+              tr.appendChild(el("td", "", String(seg.index)));
+              tr.appendChild(el("td", "", seg.flags));
+              tr.appendChild(el("td", "", `0x${seg.offset.toString(16)}`));
+              tr.appendChild(el("td", "", `0x${seg.vaddr.toString(16)}`));
+              tr.appendChild(el("td", "", seg.alignHex));
+              tr.appendChild(el("td", "", seg.aligned16k ? "PASS" : "FAIL"));
+              tbody.appendChild(tr);
+            }
+            tbl.appendChild(tbody);
+            elfTableWrap.appendChild(tbl);
+          }
+        } else {
+          elfCard.classList.add("hidden");
+        }
+
+        // Entropy SVG (strictly generated by our pure local engine)
+        entropyWrap.innerHTML = report.entropySvg;
+
+        // Findings
+        findingsList.textContent = "";
+        for (const f of report.findings || []) {
+          const li = el("li", "finding-item");
+          const cls = f.level === "warn" ? "badge-warn" : f.level === "ok" ? "badge-ok" : "badge-info";
+          const label = f.level === "warn" ? "WARN" : f.level === "ok" ? "PASS" : "INFO";
+          li.appendChild(el("span", `finding-tag ${cls}`, label));
+          li.appendChild(el("span", "", f.text));
+          findingsList.appendChild(li);
+        }
+
+        // Archive Card
+        if (report.zip && report.zip.isZip) {
+          zipCard.classList.remove("hidden");
+          zipHeading.textContent = `Archive Entries (${report.zip.archiveKind} · ${report.zip.totalEntries} total)`;
+          zipBadges.textContent = "";
+          const addZBadge = (t, c) => zipBadges.appendChild(el("span", `badge ${c}`, t));
+          addZBadge(`Compressed: ${window.AblationEdge.formatBytes(report.zip.totalCompressedBytes)}`, "badge-info");
+          addZBadge(`Uncompressed: ${window.AblationEdge.formatBytes(report.zip.totalUncompressedBytes)}`, "badge-info");
+          if (report.zip.highlights.nativeLibs.length > 0) {
+            addZBadge(`Native .so: ${report.zip.highlights.nativeLibs.length}`, "badge-ok");
+          }
+          if (report.zip.apkSigningBlock?.hasSigningBlock) {
+            const s = report.zip.apkSigningBlock;
+            const vs = [s.v2 ? "v2" : "", s.v3 ? "v3" : "", s.v3_1 ? "v3.1" : ""].filter(Boolean).join("+") || "present";
+            addZBadge(`APK Sig Block: ${vs}`, "badge-ok");
+          }
+          if (report.zip.unsafeEntries?.length > 0) {
+            addZBadge(`Zip-Slip Entries: ${report.zip.unsafeEntries.length}`, "badge-bad");
+          }
+
+          zipTableWrap.textContent = "";
+          const tbl = document.createElement("table");
+          const thead = document.createElement("thead");
+          const htr = document.createElement("tr");
+          for (const col of ["Entry Path", "Uncompressed", "Compressed", "CRC32"]) {
+            htr.appendChild(el("th", "", col));
+          }
+          thead.appendChild(htr);
+          tbl.appendChild(thead);
+          const tbody = document.createElement("tbody");
+          for (const e of (report.zip.entries || []).slice(0, 40)) {
+            const tr = document.createElement("tr");
+            tr.appendChild(el("td", "", e.name));
+            tr.appendChild(el("td", "", window.AblationEdge.formatBytes(e.uncompressedSize)));
+            tr.appendChild(el("td", "", window.AblationEdge.formatBytes(e.compressedSize)));
+            tr.appendChild(el("td", "", e.crc32));
+            tbody.appendChild(tr);
+          }
+          tbl.appendChild(tbody);
+          zipTableWrap.appendChild(tbl);
+        } else {
+          zipCard.classList.add("hidden");
+        }
+
+        // Strings & category filter chips
+        const totalStr = report.strings?.totalFound || 0;
+        const indCount = report.strings?.indicators?.length || 0;
+        stringsHeading.textContent = `Security Indicator Strings (${indCount} classified / ${totalStr} unique ASCII)`;
+        stringChips.textContent = "";
+        const cats = report.strings?.countsByCategory || {};
+        const chipSpecs = [
+          ["all", `All (${indCount})`],
+          ["url", `URL (${cats.url || 0})`],
+          ["ip", `IPv4 (${cats.ip || 0})`],
+          ["entitlement", `Entitlement (${cats.entitlement || 0})`],
+          ["secret", `Secret (${cats.secret || 0})`],
+          ["transport", `Transport (${cats.transport || 0})`],
+          ["path", `Path (${cats.path || 0})`],
+        ];
+        for (const [key, label] of chipSpecs) {
+          const btn = el("button", `chip${key === "all" ? " active" : ""}`, label);
+          btn.type = "button";
+          btn.setAttribute("role", "tab");
+          btn.setAttribute("aria-selected", key === "all" ? "true" : "false");
+          btn.addEventListener("click", () => {
+            activeCategory = key;
+            for (const c of stringChips.querySelectorAll(".chip")) {
+              c.classList.remove("active");
+              c.setAttribute("aria-selected", "false");
+            }
+            btn.classList.add("active");
+            btn.setAttribute("aria-selected", "true");
+            renderIndicators();
+          });
+          stringChips.appendChild(btn);
+        }
+        renderIndicators();
+      }
+
+      async function inspectBytes(buf, name) {
+        setStatus(`Analyzing ${name} locally...`);
+        try {
+          const report = await window.AblationEdge.analyzeBuffer(buf, name);
+          renderReport(report);
+          setStatus(`Completed offline triage of ${report.filename} (${report.format}) in ${report.elapsedMs} ms.`);
+        } catch (err) {
+          setStatus(`Error analyzing file: ${err && err.message ? err.message : String(err)}`);
+        }
+      }
+
+      async function handleFile(file) {
+        if (!file) return;
+        const buf = await file.arrayBuffer();
+        await inspectBytes(buf, file.name);
+      }
+
+      function buildDemoArm64Elf() {
+        // Synthetic ARM64 non-PIE 4 KiB-aligned ELF64 demonstrating Android 16 16 KiB + PIE checks
+        const size = 2048;
+        const u8 = new Uint8Array(size);
+        const dv = new DataView(u8.buffer);
+        u8.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+        dv.setUint16(16, 2, true);      // ET_EXEC (non-PIE)
+        dv.setUint16(18, 0xb7, true);   // AArch64
+        dv.setUint32(20, 1, true);
+        dv.setUint32(32, 64, true);     // e_phoff = 64
+        dv.setUint16(52, 64, true);     // e_ehsize
+        dv.setUint16(54, 56, true);     // e_phentsize
+        dv.setUint16(56, 3, true);      // e_phnum = 3
+
+        // PT_LOAD (p_align = 0x1000 -> triggers Android 16 16 KiB warning!)
+        let p = 64;
+        dv.setUint32(p, 1, true);
+        dv.setUint32(p + 4, 5, true);   // R-X
+        dv.setUint32(p + 32, size, true);
+        dv.setUint32(p + 40, size, true);
+        dv.setUint32(p + 48, 0x1000, true);
+
+        // PT_GNU_RELRO
+        p += 56;
+        dv.setUint32(p, 0x6474e552, true);
+        dv.setUint32(p + 4, 4, true);
+        dv.setUint32(p + 48, 1, true);
+
+        // PT_GNU_STACK (RW, NX)
+        p += 56;
+        dv.setUint32(p, 0x6474e551, true);
+        dv.setUint32(p + 4, 6, true);
+        dv.setUint32(p + 48, 16, true);
+
+        const sampleText = "/usr/local/bin/ttyd\0android.permission.INTERNET\0cleartextTrafficPermitted\0192.168.1.42\0";
+        for (let i = 0; i < sampleText.length; i++) {
+          u8[512 + i] = sampleText.charCodeAt(i);
+        }
+        return u8;
+      }
+
+      function buildDemoApk() {
+        // Minimal valid uncompressed ZIP archive with AndroidManifest.xml + classes.dex + lib/arm64-v8a/libdemo.so
+        const files = [
+          { name: "AndroidManifest.xml", data: new TextEncoder().encode("android.permission.INTERNET uses-cleartext") },
+          { name: "classes.dex", data: new TextEncoder().encode("dex\n035\0demo_class_table") },
+          { name: "lib/arm64-v8a/libdemo.so", data: new TextEncoder().encode("\x7fELFdemo_native_lib") },
+        ];
+        const chunks = [];
+        const cdEntries = [];
+        let offset = 0;
+
+        for (const f of files) {
+          const nameBytes = new TextEncoder().encode(f.name);
+          const lfh = new Uint8Array(30 + nameBytes.length);
+          const ldv = new DataView(lfh.buffer);
+          ldv.setUint32(0, 0x04034b50, true);
+          ldv.setUint16(4, 20, true);
+          ldv.setUint32(18, f.data.length, true);
+          ldv.setUint32(22, f.data.length, true);
+          ldv.setUint16(26, nameBytes.length, true);
+          lfh.set(nameBytes, 30);
+
+          const cdh = new Uint8Array(46 + nameBytes.length);
+          const cdv = new DataView(cdh.buffer);
+          cdv.setUint32(0, 0x02014b50, true);
+          cdv.setUint16(4, 20, true);
+          cdv.setUint16(6, 20, true);
+          cdv.setUint32(20, f.data.length, true);
+          cdv.setUint32(24, f.data.length, true);
+          cdv.setUint16(28, nameBytes.length, true);
+          cdv.setUint32(42, offset, true);
+          cdh.set(nameBytes, 46);
+
+          chunks.push(lfh, f.data);
+          cdEntries.push(cdh);
+          offset += lfh.length + f.data.length;
+        }
+
+        const cdOffset = offset;
+        let cdSize = 0;
+        for (const c of cdEntries) {
+          chunks.push(c);
+          cdSize += c.length;
+        }
+
+        const eocd = new Uint8Array(22);
+        const edv = new DataView(eocd.buffer);
+        edv.setUint32(0, 0x06054b50, true);
+        edv.setUint16(8, files.length, true);
+        edv.setUint16(10, files.length, true);
+        edv.setUint32(12, cdSize, true);
+        edv.setUint32(16, cdOffset, true);
+        chunks.push(eocd);
+
+        const total = chunks.reduce((s, c) => s + c.length, 0);
+        const out = new Uint8Array(total);
+        let pos = 0;
+        for (const c of chunks) {
+          out.set(c, pos);
+          pos += c.length;
+        }
+        return out;
+      }
+
+      pickBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        fileInput.click();
+      });
+
+      demoElfBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        inspectBytes(buildDemoArm64Elf(), "demo-arm64-4k.elf");
+      });
+
+      demoApkBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        inspectBytes(buildDemoApk(), "demo-sample.apk");
+      });
+
+      dropzone.addEventListener("click", () => fileInput.click());
+      dropzone.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          fileInput.click();
+        }
+      });
+
+      fileInput.addEventListener("change", () => {
+        if (fileInput.files && fileInput.files[0]) {
+          handleFile(fileInput.files[0]);
+          fileInput.value = "";
+        }
+      });
+
+      dropzone.addEventListener("dragover", (ev) => {
+        ev.preventDefault();
+        dropzone.classList.add("drag-active");
+      });
+      dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag-active"));
+      dropzone.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        dropzone.classList.remove("drag-active");
+        if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]) {
+          handleFile(ev.dataTransfer.files[0]);
+        }
+      });
+
+      document.getElementById("dlJsonBtn").addEventListener("click", () => {
+        if (!currentReport) return;
+        downloadText(`${currentReport.filename}.triage.json`, window.AblationEdge.toExportJson(currentReport), "application/json");
+      });
+
+      document.getElementById("dlMdBtn").addEventListener("click", () => {
+        if (!currentReport) return;
+        downloadText(`${currentReport.filename}.triage.md`, window.AblationEdge.formatMarkdown(currentReport), "text/markdown");
+      });
+
+      document.getElementById("copySummaryBtn").addEventListener("click", async () => {
+        if (!currentReport) return;
+        try {
+          await navigator.clipboard.writeText(currentReport.summary);
+          setStatus("Copied text summary to clipboard.");
+        } catch (_) {
+          setStatus("Clipboard API unavailable in this browser context.");
+        }
+      });
+
+      document.getElementById("copyShaBtn").addEventListener("click", async () => {
+        if (!currentReport) return;
+        try {
+          await navigator.clipboard.writeText(currentReport.sha256);
+          setStatus("Copied SHA-256 hash to clipboard.");
+        } catch (_) {
+          setStatus("Clipboard API unavailable in this browser context.");
+        }
+      });
+
+      document.getElementById("clearBtn").addEventListener("click", () => {
+        currentReport = null;
+        resultsEl.classList.add("hidden");
+        setStatus("Cleared. Ready for next local binary.");
+      });
+
+      // Register offline Service Worker only on http/https (safe on file:// single-file open)
+      if ("serviceWorker" in navigator && (location.protocol === "https:" || location.protocol === "http:")) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("./sw.js").catch(() => {});
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

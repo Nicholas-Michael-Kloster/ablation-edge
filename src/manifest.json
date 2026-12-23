@@ -1,0 +1,20 @@
+{
+  "name": "ABL∀TION Edge: Offline Binary Triage",
+  "short_name": "ABL∀TION Edge",
+  "description": "100% offline client-side binary, APK, IPA, ELF, Mach-O, and firmware triage PWA with zero external dependencies.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#03060c",
+  "theme_color": "#03060c",
+  "categories": ["developer", "security", "utilities"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
